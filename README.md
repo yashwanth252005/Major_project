@@ -65,6 +65,7 @@ flagged a scan before trusting it. This project addresses that by:
 - Three-way explainability view (Grad-CAM, Integrated Gradients, SHAP) per prediction
 - Automatic scan history (every prediction persisted with its images)
 - Per-scan detail page with one-click PDF export of the full report
+
 - CORS-enabled dev setup so frontend and backend run independently
 
 ---
