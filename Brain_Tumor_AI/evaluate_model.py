@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import torch
 
 from sklearn.metrics import (
@@ -16,17 +17,20 @@ from utils.preprocessing import preprocess_image
 
 
 # --------------------------------------------------
-# 1. Project configuration
+# 1. PROJECT CONFIGURATION
 # --------------------------------------------------
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+
 MODEL_PATH = os.path.join(
     BASE_DIR, "models", "best_densenet121.pth"
 )
 
 TEST_DIR = BASE_DIR
+
+EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp")
 
 with open(CONFIG_PATH, "r") as file:
     config = json.load(file)
@@ -42,7 +46,7 @@ print("Project directory:", BASE_DIR)
 
 
 # --------------------------------------------------
-# 2. Load trained DenseNet121 model
+# 2. LOAD TRAINED MODEL
 # --------------------------------------------------
 
 model = build_model(
@@ -62,15 +66,24 @@ print("Model loaded successfully.")
 
 
 # --------------------------------------------------
-# 3. Evaluate testing images
+# 3. INITIALIZE EVALUATION
 # --------------------------------------------------
-
-extensions = (".jpg", ".jpeg", ".png", ".bmp")
 
 y_true = []
 y_pred = []
 
+total_inference_time = 0.0
+total_evaluation_time = 0.0
+total_images = 0
+
+evaluation_start = time.perf_counter()
+
 print("\nEvaluating test images...")
+
+
+# --------------------------------------------------
+# 4. PROCESS TEST IMAGES
+# --------------------------------------------------
 
 for label in class_names:
 
@@ -81,10 +94,11 @@ for label in class_names:
             f"Missing class folder: {folder}"
         )
 
-    image_files = [
-        file for file in os.listdir(folder)
-        if file.lower().endswith(extensions)
-    ]
+    image_files = sorted([
+        filename
+        for filename in os.listdir(folder)
+        if filename.lower().endswith(EXTENSIONS)
+    ])
 
     print(f"{label}: {len(image_files)} images")
 
@@ -98,29 +112,45 @@ for label in class_names:
             config["std"]
         ).to(device)
 
+        # Measure model inference time
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+        inference_start = time.perf_counter()
+
         with torch.no_grad():
             output = model(image_tensor)
-            prediction = output.argmax(dim=1).item()
 
-        actual_label = class_names.index(label)
+        if device.type == "cuda":
+            torch.cuda.synchronize()
 
-        y_true.append(actual_label)
+        inference_time = (
+            time.perf_counter() - inference_start
+        )
+
+        prediction = output.argmax(dim=1).item()
+
+        total_inference_time += inference_time
+        total_images += 1
+
+        y_true.append(class_names.index(label))
         y_pred.append(prediction)
 
 
 # --------------------------------------------------
-# 4. Validate evaluation data
+# 5. CALCULATE CLASSIFICATION METRICS
 # --------------------------------------------------
 
-if len(y_true) == 0:
+if total_images == 0:
     raise ValueError("No test images found.")
 
-print("\nTotal test images:", len(y_true))
+total_evaluation_time = (
+    time.perf_counter() - evaluation_start
+)
 
-
-# --------------------------------------------------
-# 5. Calculate evaluation metrics
-# --------------------------------------------------
+average_inference_time = (
+    total_inference_time / total_images
+)
 
 accuracy = accuracy_score(y_true, y_pred)
 
@@ -154,18 +184,49 @@ weighted_f1 = f1_score(
 
 
 # --------------------------------------------------
-# 6. Display evaluation results
+# 6. DISPLAY CLASSIFICATION RESULTS
 # --------------------------------------------------
 
 print("\n======================================")
-print("       MODEL EVALUATION RESULTS")
+print("       CLASSIFICATION RESULTS")
 print("======================================")
 
-print(f"Classification Accuracy : {accuracy * 100:.2f}%")
-print(f"Macro-Averaged Precision : {macro_precision * 100:.2f}%")
-print(f"Macro-Averaged Recall    : {macro_recall * 100:.2f}%")
-print(f"Macro-Averaged F1-Score  : {macro_f1 * 100:.2f}%")
-print(f"Weighted-Averaged F1     : {weighted_f1 * 100:.2f}%")
+print("Total Test Images:", total_images)
+
+print(f"Accuracy             : {accuracy * 100:.2f}%")
+print(f"Macro Precision      : {macro_precision * 100:.2f}%")
+print(f"Macro Recall         : {macro_recall * 100:.2f}%")
+print(f"Macro F1-Score       : {macro_f1 * 100:.2f}%")
+print(f"Weighted F1-Score    : {weighted_f1 * 100:.2f}%")
+
+
+# --------------------------------------------------
+# 7. DISPLAY TIME PERFORMANCE
+# --------------------------------------------------
+
+print("\n======================================")
+print("         TIME PERFORMANCE")
+print("======================================")
+
+print(
+    f"Total Inference Time   : "
+    f"{total_inference_time:.4f} seconds"
+)
+
+print(
+    f"Average Inference Time : "
+    f"{average_inference_time:.4f} seconds/image"
+)
+
+print(
+    f"Total Evaluation Time  : "
+    f"{total_evaluation_time:.4f} seconds"
+)
+
+
+# --------------------------------------------------
+# 8. CONFUSION MATRIX
+# --------------------------------------------------
 
 print("\n======================================")
 print("             CONFUSION MATRIX")
@@ -179,4 +240,23 @@ print(
     )
 )
 
+
+# --------------------------------------------------
+# 9. CLASSIFICATION REPORT
+# --------------------------------------------------
+
 print("\n======================================")
+print("          CLASSIFICATION REPORT")
+print("======================================")
+
+print(
+    classification_report(
+        y_true,
+        y_pred,
+        labels=range(len(class_names)),
+        target_names=class_names,
+        zero_division=0
+    )
+)
+
+print("\nEvaluation completed successfully.")
